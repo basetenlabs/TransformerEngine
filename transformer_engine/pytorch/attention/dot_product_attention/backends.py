@@ -132,6 +132,7 @@ else:
         )
 try:
     fa_utils.fa3_version = PkgVersion(get_pkg_version("flash-attn-3"))
+    print(f"fa3_version: {fa_utils.fa3_version}", flush=True)
 except PackageNotFoundError:
     flash_attn_func_v3 = None
     flash_attn_varlen_func_v3 = None
@@ -147,6 +148,12 @@ else:
     )
     from flash_attn_3.flash_attn_interface import _flash_attn_forward as _flash_attn_fwd_v3
     from flash_attn_3.flash_attn_interface import _flash_attn_backward as _flash_attn_bwd_v3
+    # # For Cute DSL
+    # from flash_attn.cute.interface import flash_attn_func as flash_attn_func_v3
+    # from flash_attn.cute.interface import flash_attn_varlen_func as flash_attn_varlen_func_v3
+    # flash_attn_with_kvcache = None
+    # from flash_attn.cute.interface import _flash_attn_fwd as _flash_attn_fwd_v3
+    # from flash_attn.cute.interface import _flash_attn_bwd as _flash_attn_bwd_v3
 
     fa_utils.set_flash_attention_3_params()
 
@@ -856,9 +863,10 @@ class FlashAttention(torch.nn.Module):
                         batch_size * context_len,
                     )
 
-        use_flash_attn_3 = False
-        if flash_attention_backend is not None and flash_attention_backend > PkgVersion("3.0.0b"):
-            use_flash_attn_3 = True
+        # use_flash_attn_3 = False
+        # if flash_attention_backend is not None and flash_attention_backend > PkgVersion("3.0.0b"):
+        #     use_flash_attn_3 = True
+        use_flash_attn_3 = True
         if context_parallel and all(
             not isinstance(x, Float8Tensor) for x in [query_layer, key_layer, value_layer]
         ):

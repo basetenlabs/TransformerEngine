@@ -575,6 +575,17 @@ def get_fa_args(
 ):
     """Get forward/backward arguments for flash-attn v2 and v3."""
     if use_flash_attn_3:
+        # For Cute DSL
+        # if forward:
+        #     return {
+        #         "return_lse": True,
+        #     }
+        # else:
+        #     return {
+        #         "dq": dq,
+        #         "dk": dk,
+        #         "dv": dv,
+        #     }
         if forward:
             if qkv_format == "thd":
                 return [
@@ -759,7 +770,6 @@ def cp_p2p_fwd_prepare_qkv(
         elif qkv_format == "thd":
             # [t, h, d] -> [t/2, h, d]
             q_part = tex.thd_read_half_tensor(q_part, cu_seqlens_q_padded, 1)
-
     return q_part, k_part, v_part, cu_seqlens_q_per_step, cu_seqlens_kv_per_step
 
 
@@ -926,11 +936,8 @@ def cp_p2p_fwd_flash_attn(
     elif section == "upper-triangle":
         max_seqlen_q_ = max_seqlen_q // 2
     if section in ["lower-triangle", "upper-triangle"]:
-        if use_flash_attn_3 or (fa_utils.v2_3_plus and not fa_utils.v2_7_0_plus):
-            fa_forward_kwargs["window_size"] = (-1, -1)
-        elif fa_utils.v2_7_0_plus:
-            fa_forward_kwargs["window_size_left"] = -1
-            fa_forward_kwargs["window_size_right"] = -1
+        fa_forward_kwargs["window_size_left"] = -1
+        fa_forward_kwargs["window_size_right"] = -1
 
     fa_forward_args_thd = get_fa_args(
         True,
@@ -941,6 +948,15 @@ def cp_p2p_fwd_flash_attn(
         max_seqlen_q=max_seqlen_q_,
         max_seqlen_kv=max_seqlen_kv_,
     )
+    # if use_flash_attn_3:
+    #     assert isinstance(fa_forward_args_thd, dict)
+    #     fa_forward_kwargs.update(fa_forward_args_thd)
+    #     fa_forward_args_thd = []
+    #     # For Cute DSL
+    #     if "window_size_left" in fa_forward_kwargs and fa_forward_kwargs["window_size_left"] < 0:
+    #         fa_forward_kwargs["window_size_left"] = None
+    #     if "window_size_right" in fa_forward_kwargs and fa_forward_kwargs["window_size_right"] < 0:
+    #         fa_forward_kwargs["window_size_right"] = None
     fa_outputs = flash_attn_fwd(
         q_part,
         k_part,
@@ -950,17 +966,10 @@ def cp_p2p_fwd_flash_attn(
         **fa_forward_kwargs,
     )
     rng_states = None
-    if not fa_utils.v2_7_0_plus:
-        out_per_step = fa_outputs[4]
-        softmax_lse_per_step = fa_outputs[5]
-        if not use_flash_attn_3:
-            rng_states = fa_outputs[7]
-    else:
-        out_per_step = fa_outputs[0]
-        softmax_lse_per_step = fa_outputs[1]
-        if not use_flash_attn_3:
-            rng_states = fa_outputs[3]
-
+    out_per_step = fa_outputs[0]
+    softmax_lse_per_step = fa_outputs[1]
+    if not use_flash_attn_3:
+        rng_states = fa_outputs[3]
     return out_per_step, softmax_lse_per_step, rng_states
 
 
@@ -1179,7 +1188,9 @@ def cp_p2p_bwd_flash_attn(
     """Per-tile backward call of CP P2P with FlashAttention backend"""
     dq, dk, dv = [torch.empty_like(x) for x in [q_part, k_part, v_part]]
     if use_flash_attn_3 or (fa_utils.v2_3_plus and not fa_utils.v2_7_0_plus):
-        fa_backward_kwargs["window_size"] = (-1, -1)
+        # fa_backward_kwargs["window_size"] = (-1, -1)
+        fa_backward_kwargs["window_size_left"] = -1
+        fa_backward_kwargs["window_size_right"] = -1
     elif fa_utils.v2_7_0_plus:
         fa_backward_kwargs["window_size_left"] = -1
         fa_backward_kwargs["window_size_right"] = -1
@@ -1190,11 +1201,8 @@ def cp_p2p_bwd_flash_attn(
     softmax_lse__ = softmax_lse
     causal_ = False
     if section == "diagonal":
-        if use_flash_attn_3 or (fa_utils.v2_3_plus and not fa_utils.v2_7_0_plus):
-            fa_backward_kwargs["window_size"] = (-1, 0)
-        elif fa_utils.v2_7_0_plus:
-            fa_backward_kwargs["window_size_left"] = -1
-            fa_backward_kwargs["window_size_right"] = 0
+        fa_backward_kwargs["window_size_left"] = -1
+        fa_backward_kwargs["window_size_right"] = 0
         causal_ = True
     elif section == "lower-triangle":
         max_seqlen_kv_ = max_seqlen_kv // 2
@@ -1222,9 +1230,28 @@ def cp_p2p_bwd_flash_attn(
         out_part,
         softmax_lse__,
         *fa_backward_args_thd,
-        causal=causal_,
+        is_causal=causal_,
         **fa_backward_kwargs,
     )
+    # if use_flash_attn_3:
+    #     assert isinstance(fa_backward_args_thd, dict)
+    #     fa_backward_kwargs.update(fa_backward_args_thd)
+    #     fa_backward_args_thd = []
+    #     # For Cute DSL
+    #     if "window_size_left" in fa_backward_kwargs and fa_backward_kwargs["window_size_left"] < 0:
+    #         fa_backward_kwargs["window_size_left"] = None
+    #     if "window_size_right" in fa_backward_kwargs and fa_backward_kwargs["window_size_right"] < 0:
+    #         fa_backward_kwargs["window_size_right"] = None
+    # flash_attn_bwd(
+    #     dout=dout_part,
+    #     q=q_part,
+    #     k=k_part,
+    #     v=v_part,
+    #     out=out_part,
+    #     lse=softmax_lse__,
+    #     causal=causal_,
+    #     **fa_backward_kwargs,
+    # )
 
     return dq, dk, dv
 
@@ -1484,7 +1511,9 @@ class AttnFuncWithCPAndKVP2P(torch.autograd.Function):
                 flash_attn_fwd = (
                     _flash_attn_fwd_v3  # pylint: disable=possibly-used-before-assignment
                 )
-                fa_forward_kwargs["window_size"] = (-1, 0) if causal else (-1, -1)
+                # fa_forward_kwargs["window_size"] = (-1, 0) if causal else (-1, -1)
+                fa_forward_kwargs["window_size_left"] = -1
+                fa_forward_kwargs["window_size_right"] = 0 if causal else -1
             else:
                 if qkv_format == "thd":
                     from transformer_engine.pytorch.attention.dot_product_attention.backends import (
@@ -1501,7 +1530,9 @@ class AttnFuncWithCPAndKVP2P(torch.autograd.Function):
                 fa_forward_kwargs["dropout_p"] = dropout_p
                 fa_forward_kwargs["return_softmax"] = False
                 if fa_utils.v2_3_plus and not fa_utils.v2_7_0_plus:
-                    fa_forward_kwargs["window_size"] = (-1, 0) if causal else (-1, -1)
+                    # fa_forward_kwargs["window_size"] = (-1, 0) if causal else (-1, -1)
+                    fa_forward_kwargs["window_size_left"] = -1
+                    fa_forward_kwargs["window_size_right"] = 0 if causal else -1
                 elif fa_utils.v2_7_0_plus:
                     fa_forward_kwargs["window_size_left"] = -1
                     fa_forward_kwargs["window_size_right"] = 0 if causal else -1
@@ -1525,7 +1556,7 @@ class AttnFuncWithCPAndKVP2P(torch.autograd.Function):
         # synchronize fwd results correction across steps
         fwd_results_correction_done = torch.cuda.Event()
 
-        p2p_comm_buffers = [None for _ in range(cp_size)]
+        p2p_comm_buffers = [None, None] # assume that cp_size % 2 == 0
         k_shape = k.shape
         k_numel = k.numel()
         v_shape = v.shape
@@ -1544,18 +1575,18 @@ class AttnFuncWithCPAndKVP2P(torch.autograd.Function):
                         req.wait()
 
                     if i < (cp_size - 1):
-                        p2p_comm_buffers[i + 1] = torch.empty_like(p2p_comm_buffers[i])
+                        p2p_comm_buffers[(i + 1) % 2] = torch.empty_like(p2p_comm_buffers[i % 2])
                         send_recv_reqs[i % 2] = flash_attn_p2p_communicate(
                             rank,
-                            p2p_comm_buffers[i],
+                            p2p_comm_buffers[i % 2],
                             send_dst,
-                            p2p_comm_buffers[i + 1],
+                            p2p_comm_buffers[(i + 1) % 2],
                             recv_src,
                             cp_group,
                             batch_p2p_comm,
                         )
 
-                    kv_inputs[i % 2] = p2p_comm_buffers[i]
+                    kv_inputs[i % 2] = p2p_comm_buffers[i % 2]
                     k_part = kv_inputs[i % 2][:k_numel].view(*k_shape)
                     v_part = kv_inputs[i % 2][k_numel:].view(*v_shape)
                     q_part = q
@@ -3711,7 +3742,9 @@ class AttnFuncWithCPAndQKVOA2A(torch.autograd.Function):
                 flash_attn_bwd = (
                     _flash_attn_bwd_v3  # pylint: disable=possibly-used-before-assignment
                 )
-                fa_backward_kwargs["window_size"] = ctx.window_size
+                # fa_backward_kwargs["window_size"] = ctx.window_size
+                fa_backward_kwargs["window_size_left"] = ctx.window_size[0]
+                fa_backward_kwargs["window_size_right"] = ctx.window_size[1]
                 fa_backward_kwargs["deterministic"] = ctx.deterministic
             else:
                 if qkv_format == "thd":
